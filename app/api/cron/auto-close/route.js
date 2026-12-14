@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { mapGroup } from "@/lib/mappers";
+import { safeSyncLedgerShares } from "@/lib/ledger";
 import { pushToLineTargets, buildBillText, getPayerProfile } from "@/lib/lineNotify";
 import { DEFAULT_CLOSE_HOURS } from "@/lib/deadline";
 
@@ -34,6 +35,7 @@ async function runAutoClose() {
     closed += 1;
 
     const group = mapGroup(updated[0]);
+    await safeSyncLedgerShares(group);
     const hasOrders = Object.values(group.memberOrders || {}).some((o) => o && !o.skipped);
     if (!hasOrders) continue; // 沒人點餐就不用吵群組
 

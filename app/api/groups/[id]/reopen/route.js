@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { mapGroup } from "@/lib/mappers";
+import { safeSyncLedgerShares } from "@/lib/ledger";
 import { withErrorHandling, jsonError } from "@/lib/apiHelpers";
 import { DEFAULT_CLOSE_HOURS } from "@/lib/deadline";
 
@@ -22,6 +23,7 @@ export async function POST(request, { params }) {
       returning *
     `;
     if (rows.length === 0) return jsonError("找不到這團，或這團目前不是已結單狀態", 404);
+    await safeSyncLedgerShares(rows[0]);
     return NextResponse.json(mapGroup(rows[0]));
   });
 }
