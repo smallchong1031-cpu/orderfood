@@ -55,3 +55,22 @@ create table if not exists line_targets (
 
 -- ====== 升級用：已經建好資料庫的話，只要執行下面這一行 ======
 alter table groups add column if not exists close_at timestamptz;
+
+-- ====== 記帳系統用：結單時把「追蹤對象」的份額另外存一份 ======
+-- groups 結單 2 天後就會被清掉，但信用卡帳單要好幾週後才到，
+-- 所以記帳需要的資料（日期、店家、總額、付款人、我的份）要另外保存。
+-- 只存環境變數 LEDGER_TRACK_NAMES 裡列出的人，其他隊員的資料不會留下來。
+create table if not exists ledger_shares (
+  group_id uuid not null,
+  person text not null,
+  store_name text not null,
+  group_name text not null,
+  payer_name text,
+  grand_total integer not null,
+  share integer not null,
+  items jsonb not null default '[]'::jsonb,
+  closed_at timestamptz not null,
+  updated_at timestamptz not null default now(),
+  primary key (group_id, person)
+);
+create index if not exists idx_ledger_shares_closed_at on ledger_shares (closed_at desc);

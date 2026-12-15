@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { mapGroup } from "@/lib/mappers";
+import { safeSyncLedgerShares } from "@/lib/ledger";
 import { withErrorHandling, jsonError } from "@/lib/apiHelpers";
 
 // 取消整團（例如訂完才發現店家沒開）。不直接刪除，改成標記 cancelled，
@@ -18,6 +19,7 @@ export async function POST(request, { params }) {
       returning *
     `;
     if (rows.length === 0) return jsonError("找不到這團，或這團已經取消過了", 404);
+    await safeSyncLedgerShares(rows[0]);
     return NextResponse.json(mapGroup(rows[0]));
   });
 }

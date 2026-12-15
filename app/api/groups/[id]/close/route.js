@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { sql } from "@/lib/db";
 import { mapGroup } from "@/lib/mappers";
 import { withErrorHandling, jsonError } from "@/lib/apiHelpers";
+import { safeSyncLedgerShares } from "@/lib/ledger";
 import { pushToLineTargets, buildBillText, getPayerProfile } from "@/lib/lineNotify";
 
 export async function POST(request, { params }) {
@@ -19,6 +20,7 @@ export async function POST(request, { params }) {
     if (rows.length === 0) return jsonError("找不到這團，或這團已經結單過了", 404);
 
     const group = mapGroup(rows[0]);
+    await safeSyncLedgerShares(group);
 
     // 把帳單推到 LINE 群組。推播失敗不影響結單本身，所以包起來不讓它往外丟，
     // 但結果要回傳給前端 —— 以前失敗是完全無聲的，結單的人根本不知道訊息沒出去。
