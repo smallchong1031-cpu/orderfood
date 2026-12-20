@@ -1795,9 +1795,11 @@ function PaymentBanner({ me }) {
   const money = (n) => `NT$ ${Number(n).toLocaleString("zh-TW")}`;
   const oweUnpaid = data.owe.filter((o) => o.state === "unpaid");
   const oweList = data.owe; // 含「已回報、等確認」的，讓他看得到狀態
-  const toConfirm = data.collect.flatMap((c) =>
-    c.rows.filter((r) => r.state === "claimed").map((r) => ({ ...r, groupId: c.groupId, groupName: c.groupName, storeName: c.storeName, date: c.date, time: c.time })));
-  if (oweList.length === 0 && toConfirm.length === 0) return null;
+  const collectRows = data.collect.flatMap((c) =>
+    c.rows.map((r) => ({ ...r, groupId: c.groupId, groupName: c.groupName, storeName: c.storeName, date: c.date, time: c.time })));
+  const toConfirm = collectRows.filter((r) => r.state === "claimed");
+  const notYet = collectRows.filter((r) => r.state === "unpaid"); // 還沒回報、也還沒給錢的人（只是提醒先付款人）
+  if (oweList.length === 0 && toConfirm.length === 0 && notYet.length === 0) return null;
 
   const strip = (key, tone, title, sub) => (
     <button
@@ -1805,6 +1807,8 @@ function PaymentBanner({ me }) {
       className="w-full text-left rounded-xl px-3 py-2.5 flex items-center justify-between gap-2"
       style={tone === "owe"
         ? { background: "#F5E3DE", color: "var(--stamp-dark)", border: "1px solid #E8C4BB" }
+        : tone === "wait"
+        ? { background: "var(--paper)", color: "var(--ink)", border: "1px solid var(--line)" }
         : { background: "#F7EBCF", color: "#8A5A00", border: "1px solid #E9D49A" }}
       aria-expanded={open === key}
     >
@@ -1881,6 +1885,27 @@ function PaymentBanner({ me }) {
           )}
         </div>
       )}
+      {notYet.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {strip("wait", "wait", `還有 ${notYet.length} 人沒付你`, `合計 ${money(notYet.reduce((s, r) => s + r.amount, 0))}`)}
+          {open === "wait" && (
+            <div className="goa-card p-3 flex flex-col goa-pop">
+              {notYet.map((r, i) => (
+                <div key={r.groupId + r.person} className="py-2 flex items-center justify-between gap-2" style={i ? { borderTop: "1px dashed var(--line)" } : undefined}>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold">{r.person}　<span className="text-xs font-normal" style={{ color: "var(--ink-soft)" }}>{r.storeName}・{r.date} {r.time}</span></div>
+                    {r.items && <div className="text-xs truncate" style={{ color: "var(--ink-soft)" }}>{r.items}</div>}
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="goa-mono font-bold text-sm">{money(r.amount)}</span>
+                    <button onClick={() => act(api.confirmPayment, r.groupId, r.person)} className="goa-btn-outline rounded-lg px-2 py-1 text-xs font-bold">已收到</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -1910,11 +1935,13 @@ function PaymentPopup({ me }) {
   }, [load]);
 
   const oweUnpaid = data ? data.owe.filter((o) => o.state === "unpaid") : [];
-  const toConfirm = data
+  const collectRows = data
     ? data.collect.flatMap((c) =>
-        c.rows.filter((r) => r.state === "claimed").map((r) => ({ ...r, groupId: c.groupId, groupName: c.groupName, storeName: c.storeName, date: c.date, time: c.time })))
+        c.rows.map((r) => ({ ...r, groupId: c.groupId, groupName: c.groupName, storeName: c.storeName, date: c.date, time: c.time })))
     : [];
-  const show = !dismissed && oweUnpaid.length + toConfirm.length > 0;
+  const toConfirm = collectRows.filter((r) => r.state === "claimed");
+  const notYet = collectRows.filter((r) => r.state === "unpaid");
+  const show = !dismissed && oweUnpaid.length + toConfirm.length + notYet.length > 0;
 
   // 先把付款人的收款方式抓好，按「怎麼付」才不用等
   const payersKey = oweUnpaid.map((o) => o.payer).join("|");
@@ -1949,7 +1976,9 @@ function PaymentPopup({ me }) {
   };
   const title = oweUnpaid.length
     ? `你還有 ${oweUnpaid.length} 餐沒付`
-    : `有 ${toConfirm.length} 筆付款等你確認`;
+    : toConfirm.length
+    ? `有 ${toConfirm.length} 筆付款等你確認`
+    : `還有 ${notYet.length} 人沒付你`;
 
   return (
     <div
@@ -2037,6 +2066,24 @@ function PaymentPopup({ me }) {
                 <div className="flex gap-2">
                   <button onClick={() => act(api.confirmPayment, r.groupId, r.person)} className="flex-1 rounded-xl py-2 text-sm font-bold" style={{ background: "var(--till)", color: "#fff" }}>確認收到</button>
                   <button onClick={() => act(api.rejectPayment, r.groupId, r.person)} className="goa-btn-outline rounded-xl py-2 text-sm font-bold flex-1">還沒收到</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {notYet.length > 0 && (
+          <div className="flex flex-col" style={oweUnpaid.length + toConfirm.length ? { borderTop: "1.5px solid var(--line)", paddingTop: 8 } : undefined}>
+            {oweUnpaid.length + toConfirm.length > 0 && <div className="text-xs font-bold pt-1 pb-1" style={{ color: "var(--ink-soft)" }}>還有 {notYet.length} 人沒付你，合計 {money(notYet.reduce((s, r) => s + r.amount, 0))}</div>}
+            {notYet.map((r, i) => (
+              <div key={r.groupId + r.person} className="py-2.5 flex items-center justify-between gap-2" style={i ? { borderTop: "1px dashed var(--line)" } : undefined}>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold">{r.person}　<span className="text-xs font-normal" style={{ color: "var(--ink-soft)" }}>{r.storeName}・{r.date} {r.time}</span></div>
+                  {r.items && <div className="text-xs truncate" style={{ color: "var(--ink-soft)" }}>{r.items}</div>}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="goa-mono font-bold text-sm">{money(r.amount)}</span>
+                  <button onClick={() => act(api.confirmPayment, r.groupId, r.person)} className="goa-btn-outline rounded-lg px-2 py-1 text-xs font-bold">已收到</button>
                 </div>
               </div>
             ))}

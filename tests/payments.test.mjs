@@ -57,13 +57,18 @@ test("已收款的就不再出現在欠款裡；待確認的仍留著並標記�
   assert.equal(a.state, "claimed");
 });
 
-test("先付款人只會看到「待確認」的人，未回報的不用他處理", () => {
+test("先付款人看得到所有還沒給錢的人：已回報的標待確認，沒回報的標未付，已收款的不列", () => {
   const g = makeGroup({ paymentClaims: { 阿強: "t" } });
   const { collect } = buildMyPayments([g], "強");
   assert.equal(collect.length, 1);
-  assert.deepEqual(collect[0].rows.map((r) => r.person), ["阿強"]);
-  assert.equal(collect[0].rows[0].amount, 145);
-  assert.equal(buildMyPayments([makeGroup()], "強").collect.length, 0);
+  const byPerson = Object.fromEntries(collect[0].rows.map((r) => [r.person, r]));
+  assert.equal(byPerson["阿強"].state, "claimed");
+  assert.equal(byPerson["阿強"].amount, 145);
+  assert.equal(byPerson["小美"].state, "unpaid", "沒回報的人也要列出來，先付款人才知道還缺誰");
+  assert.equal(byPerson["強"], undefined, "付款人自己不列");
+  const paid = makeGroup({ paidStatus: { 小美: true, 阿強: true } });
+  assert.equal(buildMyPayments([paid], "強").collect.length, 0, "全部收齊就沒有東西要顯示");
+  assert.equal(buildMyPayments([makeGroup({ status: "open" })], "強").collect.length, 0);
 });
 
 test("被退回的欠款會帶 rejected，欠款的人才看得到「說還沒收到」", () => {
