@@ -56,6 +56,15 @@ create table if not exists line_targets (
 -- ====== 升級用：已經建好資料庫的話，只要執行下面這一行 ======
 alter table groups add column if not exists close_at timestamptz;
 
+-- ====== 付款回報與確認（2026-12 新增，可重複執行）======
+-- payment_claims：欠款的人按「我已付款」的時間（暱稱 → 時間），等先付款人確認。
+-- payment_rejects：先付款人按「還沒收到」的紀錄，欠款的人會看到提醒。
+-- payer_confirmed：先付款人是否本人處理過這團（沒有時畫面標「暫定」）。
+-- 「待確認」刻意不放進 paid_status，現有畫面會把 paid_status 任何有值的人當成已付款。
+alter table groups add column if not exists payment_claims jsonb not null default '{}'::jsonb;
+alter table groups add column if not exists payment_rejects jsonb not null default '{}'::jsonb;
+alter table groups add column if not exists payer_confirmed boolean not null default false;
+
 -- ====== 記帳系統用：結單時把「追蹤對象」的份額另外存一份 ======
 -- groups 結單 2 天後就會被清掉，但信用卡帳單要好幾週後才到，
 -- 所以記帳需要的資料（日期、店家、總額、付款人、我的份）要另外保存。

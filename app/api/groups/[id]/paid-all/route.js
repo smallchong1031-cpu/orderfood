@@ -17,7 +17,12 @@ export async function POST(request, { params }) {
     });
 
     const updated = await sql`
-      update groups set paid_status = ${JSON.stringify(allPaid)}::jsonb where id = ${id} returning *
+      update groups set
+        paid_status = ${JSON.stringify(allPaid)}::jsonb,
+        payment_claims = '{}'::jsonb,
+        payment_rejects = '{}'::jsonb,
+        payer_confirmed = true
+      where id = ${id} returning *
     `;
     return NextResponse.json(mapGroup(updated[0]));
   });

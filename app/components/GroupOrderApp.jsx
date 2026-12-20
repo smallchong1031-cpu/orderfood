@@ -1770,6 +1770,285 @@ function MenuDetail({ menuId, onBack, onGroupCreated, onUpdateMenu }) {
 
 /* ============================== Group List ============================== */
 
+/* ============================== 待付款橫幅與提醒視窗 ============================== */
+// 欠款的人：看到自己哪幾餐還沒付，按「我已付款」回報。
+// 先付款人：看到誰回報已付款，核對後按「確認收到」或「還沒收到」。
+// 橫幅預設收合、不擋畫面，點開才展開。
+const PAYMENTS_CHANGED = "payments-changed"; // 視窗和橫幅共用同一份資料，任一邊改了就通知另一邊重讀
+
+function PaymentBanner({ me }) {
+  const [data, setData] = useState(null);
+  const [open, setOpen] = useState(null); // "owe" | "confirm" | null
+  const load = useCallback(async () => {
+    try { setData(await api.getMyPayments(me)); } catch (e) { /* 橫幅讀不到就不顯示，不影響點餐 */ }
+  }, [me]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    window.addEventListener(PAYMENTS_CHANGED, load);
+    return () => window.removeEventListener(PAYMENTS_CHANGED, load);
+  }, [load]);
+  if (!data) return null;
+
+  const act = async (fn, ...args) => {
+    try { await fn(...args); } finally { window.dispatchEvent(new Event(PAYMENTS_CHANGED)); }
+  };
+  const money = (n) => `NT$ ${Number(n).toLocaleString("zh-TW")}`;
+  const oweUnpaid = data.owe.filter((o) => o.state === "unpaid");
+  const oweList = data.owe; // 含「已回報、等確認」的，讓他看得到狀態
+  const toConfirm = data.collect.flatMap((c) =>
+    c.rows.filter((r) => r.state === "claimed").map((r) => ({ ...r, groupId: c.groupId, groupName: c.groupName, storeName: c.storeName, date: c.date, time: c.time })));
+  if (oweList.length === 0 && toConfirm.length === 0) return null;
+
+  const strip = (key, tone, title, sub) => (
+    <button
+      onClick={() => setOpen(open === key ? null : key)}
+      className="w-full text-left rounded-xl px-3 py-2.5 flex items-center justify-between gap-2"
+      style={tone === "owe"
+        ? { background: "#F5E3DE", color: "var(--stamp-dark)", border: "1px solid #E8C4BB" }
+        : { background: "#F7EBCF", color: "#8A5A00", border: "1px solid #E9D49A" }}
+      aria-expanded={open === key}
+    >
+      <span className="flex flex-col">
+        <span className="text-sm font-bold">{title}</span>
+        {sub && <span className="text-xs" style={{ opacity: 0.85 }}>{sub}</span>}
+      </span>
+      <ChevronDown size={16} style={{ transform: open === key ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+    </button>
+  );
+
+  return (
+    <div className="px-4 mb-3 flex flex-col gap-2">
+      {oweList.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {strip(
+            "owe", "owe",
+            oweUnpaid.length ? `你還有 ${oweUnpaid.length} 餐沒付` : `你已回報 ${oweList.length} 餐，等對方確認`,
+            oweUnpaid.length ? `合計 ${money(oweUnpaid.reduce((s, o) => s + o.amount, 0))}` : null,
+          )}
+          {open === "owe" && (
+            <div className="goa-card p-3 flex flex-col goa-pop">
+              {oweList.map((o, i) => (
+                <div key={o.groupId} className="py-2.5 flex flex-col gap-1.5" style={i ? { borderTop: "1px dashed var(--line)" } : undefined}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold truncate">{o.storeName}　<span className="text-xs font-normal" style={{ color: "var(--ink-soft)" }}>{o.date} {o.time} 結單{o.customName ? `・${o.customName}` : ""}</span></div>
+                      <div className="text-xs" style={{ color: "var(--ink-soft)" }}>
+                        付給 <b style={{ color: "var(--ink)" }}>{o.payer}</b>
+                        {!o.payerConfirmed && <span className="ml-1 px-1.5 rounded-full font-bold" style={{ background: "#F7EBCF", color: "#8A5A00" }}>暫定</span>}
+                      </div>
+                      {o.items && <div className="text-xs truncate" style={{ color: "var(--ink-soft)" }}>{o.items}</div>}
+                    </div>
+                    <span className="goa-mono font-bold text-sm shrink-0">{money(o.amount)}</span>
+                  </div>
+                  {o.rejected && o.state === "unpaid" && (
+                    <div className="text-xs font-bold" style={{ color: "var(--stamp-dark)" }}>{o.payer} 說還沒收到，請再確認</div>
+                  )}
+                  {o.state === "unpaid" ? (
+                    <button onClick={() => act(api.claimPayment, o.groupId, me)} className="goa-btn-primary rounded-xl py-2 text-sm font-bold">我已付款</button>
+                  ) : (
+                    <div className="flex items-center justify-between text-xs" style={{ color: "#8A5A00" }}>
+                      <span className="font-bold">已回報，等 {o.payer} 確認收到</span>
+                      <button onClick={() => act(api.unclaimPayment, o.groupId, me)} className="underline" style={{ color: "var(--ink-soft)" }}>按錯了？撤回</button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {toConfirm.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {strip("confirm", "confirm", `有 ${toConfirm.length} 筆付款等你確認`, "對方說已經付給你了，請核對後確認")}
+          {open === "confirm" && (
+            <div className="goa-card p-3 flex flex-col goa-pop">
+              {toConfirm.map((r, i) => (
+                <div key={r.groupId + r.person} className="py-2.5 flex flex-col gap-1.5" style={i ? { borderTop: "1px dashed var(--line)" } : undefined}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold">{r.person}　<span className="text-xs font-normal" style={{ color: "var(--ink-soft)" }}>{r.storeName}・{r.date} {r.time}</span></div>
+                      {r.items && <div className="text-xs truncate" style={{ color: "var(--ink-soft)" }}>{r.items}</div>}
+                    </div>
+                    <span className="goa-mono font-bold text-sm shrink-0">{money(r.amount)}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    <button onClick={() => act(api.confirmPayment, r.groupId, r.person)} className="flex-1 rounded-xl py-2 text-sm font-bold" style={{ background: "var(--till)", color: "#fff" }}>確認收到</button>
+                    <button onClick={() => act(api.rejectPayment, r.groupId, r.person)} className="goa-btn-outline rounded-xl py-2 text-sm font-bold flex-1">還沒收到</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 付款提醒視窗：每次打開網站（整頁載入）都會跳出，直到沒有待處理的款項。
+// 按「略過」只關掉這一次，下次打開還會再跳；沒有「幾小時內不再跳出」的設計。
+// 在網站裡切換畫面（首頁、點餐頁）不會重複跳出。
+// 用模組變數記「這次打開網站已經略過了」：站內換頁（例如從點餐頁回首頁）元件會重新建立，
+// 但整頁重新載入時這個變數會歸零，所以下次打開一定會再跳。不寫入任何儲存空間。
+let paymentPopupSkippedThisVisit = false;
+
+function PaymentPopup({ me }) {
+  const [data, setData] = useState(null);
+  const [dismissed, setDismissedState] = useState(paymentPopupSkippedThisVisit);
+  const setDismissed = (v) => { paymentPopupSkippedThisVisit = v; setDismissedState(v); };
+  const [profiles, setProfiles] = useState({});
+  const [howTo, setHowTo] = useState(null); // 正在看「怎麼付」的團
+  const [copied, setCopied] = useState(false);
+
+  const load = useCallback(async () => {
+    try { setData(await api.getMyPayments(me)); } catch (e) { /* 讀不到就不跳，不影響點餐 */ }
+  }, [me]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    window.addEventListener(PAYMENTS_CHANGED, load);
+    return () => window.removeEventListener(PAYMENTS_CHANGED, load);
+  }, [load]);
+
+  const oweUnpaid = data ? data.owe.filter((o) => o.state === "unpaid") : [];
+  const toConfirm = data
+    ? data.collect.flatMap((c) =>
+        c.rows.filter((r) => r.state === "claimed").map((r) => ({ ...r, groupId: c.groupId, groupName: c.groupName, storeName: c.storeName, date: c.date, time: c.time })))
+    : [];
+  const show = !dismissed && oweUnpaid.length + toConfirm.length > 0;
+
+  // 先把付款人的收款方式抓好，按「怎麼付」才不用等
+  const payersKey = oweUnpaid.map((o) => o.payer).join("|");
+  useEffect(() => {
+    let alive = true;
+    [...new Set(payersKey.split("|").filter(Boolean))].forEach(async (name) => {
+      try {
+        const p = await api.getPaymentProfile(name);
+        if (alive) setProfiles((prev) => ({ ...prev, [name]: p || false }));
+      } catch (e) {
+        if (alive) setProfiles((prev) => ({ ...prev, [name]: false }));
+      }
+    });
+    return () => { alive = false; };
+  }, [payersKey]);
+
+  useEffect(() => {
+    if (!show) return;
+    const onKey = (e) => { if (e.key === "Escape") setDismissed(true); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [show]);
+
+  if (!show) return null;
+
+  const money = (n) => `NT$ ${Number(n).toLocaleString("zh-TW")}`;
+  const act = async (fn, ...args) => {
+    try { await fn(...args); } finally { window.dispatchEvent(new Event(PAYMENTS_CHANGED)); }
+  };
+  const copy = async (text) => {
+    try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch (e) { /* 複製失敗就讓他自己選取 */ }
+  };
+  const title = oweUnpaid.length
+    ? `你還有 ${oweUnpaid.length} 餐沒付`
+    : `有 ${toConfirm.length} 筆付款等你確認`;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center"
+      style={{ background: "rgba(43,38,32,.55)" }}
+      role="dialog" aria-modal="true" aria-label="付款提醒"
+    >
+      <div
+        className="goa-card w-full p-4 flex flex-col gap-3 goa-pop"
+        style={{ maxWidth: 480, maxHeight: "88vh", overflowY: "auto", borderBottomLeftRadius: 0, borderBottomRightRadius: 0 }}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <div className="text-xs font-bold" style={{ color: "var(--ink-soft)" }}>先處理一下款項</div>
+            <div className="goa-display font-bold text-lg">{title}</div>
+          </div>
+          <button onClick={() => setDismissed(true)} className="text-xs font-bold px-2 py-1 shrink-0" style={{ color: "var(--ink-soft)" }}>略過</button>
+        </div>
+
+        {oweUnpaid.length > 0 && (
+          <div className="flex flex-col">
+            {oweUnpaid.map((o, i) => {
+              const p = profiles[o.payer];
+              const lineLink = p ? toLineLink(p.lineUrl) : null;
+              return (
+                <div key={o.groupId} className="py-3 flex flex-col gap-2" style={i ? { borderTop: "1px dashed var(--line)" } : undefined}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-bold truncate">{o.storeName}　<span className="text-xs font-normal" style={{ color: "var(--ink-soft)" }}>{o.date} {o.time} 結單{o.customName ? `・${o.customName}` : ""}</span></div>
+                      <div className="text-xs" style={{ color: "var(--ink-soft)" }}>
+                        付給 <b style={{ color: "var(--ink)" }}>{o.payer}</b>
+                        {!o.payerConfirmed && <span className="ml-1 px-1.5 rounded-full font-bold" style={{ background: "#F7EBCF", color: "#8A5A00" }}>暫定</span>}
+                      </div>
+                      {o.items && <div className="text-xs truncate" style={{ color: "var(--ink-soft)" }}>{o.items}</div>}
+                    </div>
+                    <span className="goa-mono font-bold text-sm shrink-0">{money(o.amount)}</span>
+                  </div>
+                  {o.rejected && (
+                    <div className="text-xs font-bold" style={{ color: "var(--stamp-dark)" }}>{o.payer} 說還沒收到，請再確認</div>
+                  )}
+                  <div className="flex gap-2">
+                    <button onClick={() => { setHowTo(howTo === o.groupId ? null : o.groupId); setCopied(false); }} className="goa-btn-outline rounded-xl py-2 text-sm font-bold flex-1 flex items-center justify-center gap-1">
+                      怎麼付 <ChevronDown size={14} style={{ transform: howTo === o.groupId ? "rotate(180deg)" : "none" }} />
+                    </button>
+                    <button onClick={() => act(api.claimPayment, o.groupId, me)} className="goa-btn-primary rounded-xl py-2 text-sm font-bold flex-1">我已付款</button>
+                  </div>
+                  {howTo === o.groupId && (
+                    <div className="rounded-xl p-3 flex flex-col gap-2 text-sm" style={{ background: "var(--paper)" }}>
+                      {p === undefined && <span style={{ color: "var(--ink-soft)" }}>讀取中…</span>}
+                      {p === false && <span style={{ color: "var(--ink-soft)" }}>{o.payer} 還沒設定收款方式，請直接跟他說。</span>}
+                      {p && (
+                        <>
+                          {p.contact && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold break-all">{p.contact}</span>
+                              <button onClick={() => copy(p.contact)} className="goa-btn-outline rounded-lg px-2 py-1 text-xs font-bold shrink-0">{copied ? "已複製" : "複製"}</button>
+                            </div>
+                          )}
+                          {p.qrImage && <img src={p.qrImage} alt={`${o.payer} 的收款 QR code`} style={{ width: 160, height: 160, alignSelf: "center", background: "#fff", borderRadius: 8 }} />}
+                          {lineLink && <a href={lineLink} target="_blank" rel="noreferrer" className="text-xs font-bold underline" style={{ color: "var(--till)" }}>用 LINE 聯絡 {o.payer}</a>}
+                          {!p.contact && !p.qrImage && !lineLink && <span style={{ color: "var(--ink-soft)" }}>{o.payer} 還沒設定收款方式，請直接跟他說。</span>}
+                        </>
+                      )}
+                      <div className="text-xs" style={{ color: "var(--ink-soft)" }}>轉帳完成後，回來按「我已付款」，{o.payer} 確認後才算結清。</div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {toConfirm.length > 0 && (
+          <div className="flex flex-col" style={oweUnpaid.length ? { borderTop: "1.5px solid var(--line)", paddingTop: 8 } : undefined}>
+            {oweUnpaid.length > 0 && <div className="text-xs font-bold pt-1 pb-1" style={{ color: "#8A5A00" }}>有 {toConfirm.length} 筆付款等你確認</div>}
+            {toConfirm.map((r, i) => (
+              <div key={r.groupId + r.person} className="py-3 flex flex-col gap-2" style={i ? { borderTop: "1px dashed var(--line)" } : undefined}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold">{r.person}　<span className="text-xs font-normal" style={{ color: "var(--ink-soft)" }}>{r.storeName}・{r.date} {r.time}・說已付款</span></div>
+                    {r.items && <div className="text-xs truncate" style={{ color: "var(--ink-soft)" }}>{r.items}</div>}
+                  </div>
+                  <span className="goa-mono font-bold text-sm shrink-0">{money(r.amount)}</span>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => act(api.confirmPayment, r.groupId, r.person)} className="flex-1 rounded-xl py-2 text-sm font-bold" style={{ background: "var(--till)", color: "#fff" }}>確認收到</button>
+                  <button onClick={() => act(api.rejectPayment, r.groupId, r.person)} className="goa-btn-outline rounded-xl py-2 text-sm font-bold flex-1">還沒收到</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button onClick={() => setDismissed(true)} className="goa-btn-outline rounded-xl py-2.5 text-sm font-bold">略過，先去點餐</button>
+      </div>
+    </div>
+  );
+}
+
 function GroupCard({ g, onClick }) {
   return (
     <button onClick={onClick} className="goa-card goa-pop text-left p-4 flex flex-col gap-1.5 w-full">
@@ -2850,6 +3129,7 @@ function GroupView({ groupId, me, onBack, onChangedStatus, onGoToProfile, onGoTo
           </div>
         }
       />
+      <PaymentBanner me={me} />
       {shareStatus === "fallback" && (
         <div className="px-4 mb-4">
           <div className="goa-card p-3 flex flex-col gap-2 goa-pop">
@@ -3186,16 +3466,37 @@ export default function GroupOrderApp({ initialNav }) {
     }
   }, [nav.screen, nav.groupId, nav.menuId, router]);
 
+  // 「切換身分」有兩種意思：改自己的稱呼（要把還沒結清的訂單、付款紀錄一起改名），
+  // 或是換成另一個人（只換這支手機認的名字）。兩個不能混，否則會把別人的資料改名。
+  const [identityMode, setIdentityMode] = useState(null); // null | "choose" | "rename" | "switch"
+  const [renameError, setRenameError] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const openSwitchIdentity = () => {
     setNameDraft(me || "");
+    setRenameError("");
+    setIdentityMode("choose");
     setEditingName(true);
   };
-  const saveSwitchIdentity = () => {
+  const closeIdentity = () => { setEditingName(false); setIdentityMode(null); setRenameError(""); };
+  const saveSwitchIdentity = async () => {
     const trimmed = nameDraft.trim();
     if (!trimmed) return;
+    if (identityMode === "rename" && trimmed !== me) {
+      setRenaming(true);
+      setRenameError("");
+      try {
+        await api.renameIdentity(me, trimmed);
+      } catch (e) {
+        setRenameError(e.message || "改名失敗");
+        setRenaming(false);
+        return;
+      }
+      setRenaming(false);
+      window.dispatchEvent(new Event(PAYMENTS_CHANGED));
+    }
     setMyName(trimmed);
     setMe(trimmed);
-    setEditingName(false);
+    closeIdentity();
   };
 
   if (me === undefined) {
@@ -3211,6 +3512,7 @@ export default function GroupOrderApp({ initialNav }) {
 
   return (
     <div className="goa-root" style={{ maxWidth: 480, margin: "0 auto" }}>
+      <PaymentPopup me={me} />
       {nav.screen === "home" && (
         <>
           <TopBar
@@ -3234,22 +3536,43 @@ export default function GroupOrderApp({ initialNav }) {
           {editingName && (
             <div className="px-4 mb-3">
               <div className="goa-card p-3 flex flex-col gap-2 goa-pop">
-                <label className="text-xs font-bold" style={{ color: "var(--ink-soft)" }}>新的稱呼</label>
-                <input
-                  value={nameDraft}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && saveSwitchIdentity()}
-                  className="goa-input rounded-xl px-3 py-2 text-sm"
-                  maxLength={12}
-                  autoFocus
-                />
-                <div className="flex gap-2">
-                  <button onClick={() => setEditingName(false)} className="goa-btn-outline rounded-xl py-2 text-sm font-bold flex-1">取消</button>
-                  <button onClick={saveSwitchIdentity} disabled={!nameDraft.trim()} className="goa-btn-primary rounded-xl py-2 text-sm font-bold flex-1">確定</button>
-                </div>
+                {identityMode === "choose" ? (
+                  <>
+                    <div className="text-sm font-bold">你要做哪一個？</div>
+                    <button onClick={() => { setNameDraft(me || ""); setIdentityMode("rename"); }} className="goa-btn-outline rounded-xl px-3 py-2 text-left">
+                      <div className="text-sm font-bold">改我自己的稱呼</div>
+                      <div className="text-xs" style={{ color: "var(--ink-soft)" }}>還沒結清的訂單和付款紀錄會一起改成新稱呼</div>
+                    </button>
+                    <button onClick={() => { setNameDraft(""); setIdentityMode("switch"); }} className="goa-btn-outline rounded-xl px-3 py-2 text-left">
+                      <div className="text-sm font-bold">換成另一個人</div>
+                      <div className="text-xs" style={{ color: "var(--ink-soft)" }}>這支手機改用別人的名字，不會改到任何資料</div>
+                    </button>
+                    <button onClick={closeIdentity} className="text-xs font-bold py-1" style={{ color: "var(--ink-soft)" }}>取消</button>
+                  </>
+                ) : (
+                  <>
+                    <label className="text-xs font-bold" style={{ color: "var(--ink-soft)" }}>
+                      {identityMode === "rename" ? "新的稱呼（會一起改掉還沒結清的紀錄）" : "要換成誰"}
+                    </label>
+                    <input
+                      value={nameDraft}
+                      onChange={(e) => setNameDraft(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && saveSwitchIdentity()}
+                      className="goa-input rounded-xl px-3 py-2 text-sm"
+                      maxLength={12}
+                      autoFocus
+                    />
+                    {renameError && <div className="text-xs font-bold" style={{ color: "var(--stamp-dark)" }}>{renameError}</div>}
+                    <div className="flex gap-2">
+                      <button onClick={closeIdentity} className="goa-btn-outline rounded-xl py-2 text-sm font-bold flex-1">取消</button>
+                      <button onClick={saveSwitchIdentity} disabled={!nameDraft.trim() || renaming} className="goa-btn-primary rounded-xl py-2 text-sm font-bold flex-1">{renaming ? "處理中…" : "確定"}</button>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           )}
+          <PaymentBanner me={me} />
           <div className="px-4 flex gap-2 mb-3">
             {[
               { key: "groups", label: "揪團" },

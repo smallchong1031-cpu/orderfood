@@ -1,3 +1,5 @@
+import { getMyName } from "./identity";
+
 async function request(path, options = {}) {
   const res = await fetch(`/api${path}`, {
     headers: { "Content-Type": "application/json" },
@@ -16,6 +18,13 @@ async function request(path, options = {}) {
     throw new Error((body && body.error) || `請求失敗 (${res.status})`);
   }
   return body;
+}
+
+function paymentAction(action, groupId, person) {
+  return request("/payments/action", {
+    method: "POST",
+    body: JSON.stringify({ action, groupId, person, actor: getMyName() }),
+  });
 }
 
 export const api = {
@@ -44,6 +53,14 @@ export const api = {
   cancelGroup: (id, data) => request(`/groups/${id}/cancel`, { method: "POST", body: JSON.stringify(data || {}) }),
   updateExtraCharges: (id, extraCharges) =>
     request(`/groups/${id}/extra-charges`, { method: "PUT", body: JSON.stringify({ extraCharges }) }),
+
+  // 付款回報與確認。身分沒有登入，所以每次都帶上「按按鈕的人」，伺服器會核對是不是本人／先付款人。
+  getMyPayments: (name) => request(`/payments/mine?name=${encodeURIComponent(name)}`),
+  claimPayment: (groupId, person) => paymentAction("claim", groupId, person),
+  unclaimPayment: (groupId, person) => paymentAction("unclaim", groupId, person),
+  confirmPayment: (groupId, person) => paymentAction("confirm", groupId, person),
+  rejectPayment: (groupId, person) => paymentAction("reject", groupId, person),
+  renameIdentity: (from, to) => request("/identity/rename", { method: "POST", body: JSON.stringify({ from, to }) }),
 
   getPaymentProfile: (name) => request(`/payment-profile/${encodeURIComponent(name)}`),
   savePaymentProfile: (name, data) =>

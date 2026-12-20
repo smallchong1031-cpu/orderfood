@@ -14,7 +14,11 @@ export async function POST(request, { params }) {
       set paid_status = case
         when paid_status ? ${person} then paid_status - ${person}
         else jsonb_set(paid_status, array[${person}]::text[], 'true'::jsonb, true)
-      end
+      end,
+      -- 先付款人直接勾選＝他本人處理過了：清掉這個人的回報／退回紀錄，並取消「暫定」
+      payment_claims = payment_claims - ${person},
+      payment_rejects = payment_rejects - ${person},
+      payer_confirmed = true
       where id = ${id}
       returning *
     `;
