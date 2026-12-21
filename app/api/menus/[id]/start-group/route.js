@@ -3,13 +3,14 @@ import { sql } from "@/lib/db";
 import { mapGroup } from "@/lib/mappers";
 import { withErrorHandling, jsonError } from "@/lib/apiHelpers";
 import { DEFAULT_CLOSE_HOURS } from "@/lib/deadline";
+import { isSameBusinessDay } from "@/lib/businessDay";
 
 // 「加入或開團」：這是一鍵開團網址背後的邏輯。
 // 規則（依序判斷）：
 //  1. 這家店有進行中的團 → 直接加入，不開新團
-//  2. 沒有進行中的、但有還沒被刪除的已結單團 → 導向那張收據，讓大家還能對帳
-//     （不自動開新團，否則舊收據就沒人找得到了）
-//  3. 都沒有 → 開新團
+//  2. 沒有進行中的、但最近一張已結單團是「同一個營業日」結的 → 導向那張收據，讓大家還能對帳
+//     （營業日以台灣時間 06:00 換日，見 lib/businessDay.js）
+//  3. 都沒有（或已換日）→ 開新團
 // 想在情況 2 之下明確開新的一團，前端會帶 force: true 過來。
 export async function POST(request, { params }) {
   return withErrorHandling(async () => {
@@ -40,7 +41,9 @@ export async function POST(request, { params }) {
         order by closed_at desc nulls last
         limit 1
       `;
-      if (recentClosed.length > 0) {
+      // 只有「同一個營業日」結的單才導向收據；換日（台灣時間 06:00）之後直接開新團。
+      // 舊的沒付清收據不會消失：欠款提醒、先付款人清單、首頁團列表都還找得到。
+      if (recentClosed.length > 0 && isSameBusinessDay(recentClosed[0].closed_at)) {
         return NextResponse.json({ group: mapGroup(recentClosed[0]), mode: "closed" });
       }
     }
